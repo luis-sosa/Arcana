@@ -69,6 +69,7 @@
       inset: 0;
       transform-style: preserve-3d;
       transform: rotateX(var(--tilt));
+      pointer-events: none;
       transition: transform .5s cubic-bezier(.2,.7,.2,1), opacity .35s ease;
     }
     .deck.away { transform: rotateX(var(--tilt)) translate3d(0, 10%, -160px); opacity: 0; }
@@ -114,6 +115,27 @@
     .front { transform: rotateY(180deg); }
 
     .reading { flex: 0 0 auto; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+    .reading-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+    .save {
+      appearance: none;
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px 6px 11px;
+      border: 1.25px solid var(--fg);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--text);
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      visibility: hidden;
+    }
+    .save.on { visibility: visible; }
+    .save:active { background: var(--fg); color: var(--bg); }
+    .save svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .reading h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 21px; letter-spacing: .5px; }
     .reading p { margin: 6px 0 0; font-size: 17px; line-height: 1.4; font-weight: 500; }
     #cardDesc { min-height: 4.2em; }
@@ -137,9 +159,24 @@
       cursor: pointer;
       touch-action: none;
       -webkit-touch-callout: none;
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
       transition: background .2s ease, color .2s ease;
     }
-    .draw:active, .draw.holding { background: var(--fg); color: var(--bg); }
+    .draw::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: var(--fg);
+      opacity: .16;
+      transform: scaleX(0);
+      transform-origin: left center;
+    }
+    .draw.arming::before { transform: scaleX(1); transition: transform var(--hold) linear; }
+    .draw.holding { background: var(--fg); color: var(--bg); }
+    .draw.holding::before { opacity: 0; }
     .draw:focus-visible, .stage:focus-visible { outline: 2px dashed var(--fg); outline-offset: 3px; }
 
     .c-card { fill: #fff; stroke: #000; stroke-width: 2; }
@@ -167,7 +204,12 @@
       </div>
     </div>
     <section class="reading" aria-live="polite">
-      <h2 id="cardName">The deck is ready</h2>
+      <div class="reading-head">
+        <h2 id="cardName">The deck is ready</h2>
+        <button class="save" id="saveBtn" type="button" aria-label="Save this card as an image">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg><span>Save</span>
+        </button>
+      </div>
       <p id="cardDesc">Hold the button or the deck to shuffle. Let go when it feels right, then turn the card over.</p>
       <p class="keywords" id="cardKeywords"></p>
     </section>
@@ -601,6 +643,8 @@
       revealArmed = false;
       drawBtn.classList.add("holding");
       drawBtn.textContent = "Shuffling…";
+      clearSave();
+      buzz(12);
       await returnCard();
       do {
         await riffleAnim(Math.max(0.6, Math.pow(0.93, riffles)));
@@ -640,18 +684,42 @@
       state = "revealed";
       buzz([20, 40, 20]);
       setTimeout(() => setReading(card.name, card.desc, card.keywords), REDUCED ? 0 : 300);
+      prepareSave(i);
       drawBtn.textContent = "Hold to shuffle";
+    }
+
+    // Nothing happens on a touch. The button fills while you hold, and only once it is full does
+    // the drawn card go back and the shuffle begin. Letting go early leaves everything as it was.
+    const HOLD_MS = 450;
+    document.documentElement.style.setProperty("--hold", HOLD_MS + "ms");
+    let armTimer = null;
+
+    function arm() {
+      if (state === "shuffling" || armTimer) { holding = true; return; }
+      drawBtn.classList.remove("arming");
+      void drawBtn.offsetWidth;
+      drawBtn.classList.add("arming");
+      armTimer = setTimeout(() => {
+        armTimer = null;
+        drawBtn.classList.remove("arming");
+        startShuffle();
+      }, HOLD_MS);
+    }
+    function disarm() {
+      if (armTimer) { clearTimeout(armTimer); armTimer = null; }
+      drawBtn.classList.remove("arming");
+      stopShuffle();
     }
 
     function bindHold(el, isCard) {
       el.addEventListener("pointerdown", e => {
         if (isCard && state === "pulled") { revealArmed = true; return; }
         if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
-        startShuffle();
+        arm();
       });
       const end = () => {
         if (isCard && state === "pulled" && revealArmed) { revealArmed = false; reveal(); return; }
-        stopShuffle();
+        disarm();
       };
       el.addEventListener("pointerup", end);
       el.addEventListener("pointercancel", end);
@@ -662,13 +730,129 @@
     bindHold(stage, true);
 
     drawBtn.addEventListener("keydown", e => {
-      if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); startShuffle(); }
+      if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); arm(); }
     });
     drawBtn.addEventListener("keyup", e => {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); stopShuffle(); }
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); disarm(); }
     });
     stage.addEventListener("keydown", e => {
       if ((e.key === " " || e.key === "Enter") && state === "pulled") { e.preventDefault(); reveal(); }
+    });
+
+    // ---------- save the card ----------
+    // Renders the card and its reading onto one portrait image. The web can't write straight into
+    // the photo library, so iPhone gets the share sheet (which has Save Image) and Android gets a
+    // download, which shows up in the gallery's Download album.
+    const saveBtn = document.getElementById("saveBtn");
+    let saved = null;
+
+    const pageCSS = document.querySelector("style").textContent;
+    const cardCSS = [
+      ...(pageCSS.match(/@font-face\s*\{[^}]*Bodoni Moda[^}]*\}/g) || []),
+      ...(pageCSS.match(/\.c-[a-z]+\s*\{[^}]*\}/g) || [])
+    ].join("\n").replace(/var\(--display\)/g, '"Bodoni Moda", Georgia, serif');
+
+    function cardImage(i) {
+      const svg = faceSVG(i).replace(/<svg ([^>]*)>/, (m, attrs) =>
+        `<svg ${attrs} width="900" height="1380"><style>${cardCSS}</style>`);
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+      const img = new Image();
+      img.src = url;
+      return img.decode().then(() => { URL.revokeObjectURL(url); return img; });
+    }
+
+    function wrapLines(ctx, text, width) {
+      const words = text.split(/\s+/), lines = [];
+      let line = "";
+      for (const w of words) {
+        const t = line ? line + " " + w : w;
+        if (ctx.measureText(t).width > width && line) { lines.push(line); line = w; } else line = t;
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    async function renderReading(i) {
+      await document.fonts.ready;
+      const card = deck[i];
+      const img = await cardImage(i);
+      const W = 1080, pad = 110, textW = W - pad * 2;
+      const cardW = 600, cardH = cardW * 460 / 300, top = 120;
+      const ctx0 = document.createElement("canvas").getContext("2d");
+
+      const nameFont = '600 58px "Bodoni Moda", Georgia, serif';
+      const bodyFont = '500 40px "Spectral", Georgia, serif';
+      const kwFont = '700 32px "Spectral", Georgia, serif';
+      ctx0.font = bodyFont;
+      const body = wrapLines(ctx0, card.desc, textW);
+      ctx0.font = kwFont;
+      const kws = wrapLines(ctx0, card.keywords, textW);
+
+      const yName = top + cardH + 120;
+      const yRule = yName + 38;
+      const yBody = yRule + 76;
+      const yKw = yBody + (body.length - 1) * 58 + 70;
+      const yFoot = yKw + (kws.length - 1) * 44 + 110;
+      const H = Math.max(1600, yFoot + 70);
+
+      const c = document.createElement("canvas");
+      c.width = W; c.height = H;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#f3ede1";
+      ctx.fillRect(0, 0, W, H);
+
+      const x = (W - cardW) / 2;
+      ctx.save();
+      ctx.shadowColor = "rgba(40,28,10,.22)"; ctx.shadowBlur = 50; ctx.shadowOffsetY = 22;
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.roundRect(x + 4, top + 4, cardW - 8, cardH - 8, 20); ctx.fill();
+      ctx.restore();
+      ctx.drawImage(img, x, top, cardW, cardH);
+
+      ctx.fillStyle = "#1a1714";
+      ctx.textAlign = "center";
+      ctx.font = nameFont;
+      ctx.fillText(card.name, W / 2, yName);
+      ctx.fillRect(W / 2 - 60, yRule, 120, 2);
+      ctx.font = bodyFont;
+      body.forEach((l, k) => ctx.fillText(l, W / 2, yBody + k * 58));
+      ctx.fillStyle = "#6b6257";
+      ctx.font = kwFont;
+      kws.forEach((l, k) => ctx.fillText(l, W / 2, yKw + k * 44));
+      ctx.font = 'italic 600 30px "Bodoni Moda", Georgia, serif';
+      const date = new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+      ctx.fillText(`Arcana  ·  ${date}`, W / 2, yFoot);
+
+      const blob = await new Promise(r => c.toBlob(r, "image/png"));
+      const slug = card.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      return new File([blob], `arcana-${slug}.png`, { type: "image/png" });
+    }
+
+    function prepareSave(i) {
+      saved = { i, file: renderReading(i).catch(e => { console.error(e); return null; }) };
+      saveBtn.classList.add("on");
+    }
+    function clearSave() { saved = null; saveBtn.classList.remove("on"); }
+
+    const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    saveBtn.addEventListener("click", async () => {
+      if (!saved) return;
+      const file = await saved.file;
+      if (!file) return;
+      if (IOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch (e) {}
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url; a.download = file.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      buzz(15);
+      const label = saveBtn.querySelector("span");
+      label.textContent = "Saved";
+      setTimeout(() => { label.textContent = "Save"; }, 1800);
     });
 
     addEventListener("resize", () => { layout(); if (state === "pulled" || state === "revealed") pulledEl.style.transform = inHand(); });
