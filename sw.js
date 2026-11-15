@@ -1,5 +1,5 @@
 // Bump the version whenever you change any file, so installed copies pick up the update
-const CACHE = "arcana-v7";
+const CACHE = "arcana-v8";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
